@@ -9,11 +9,12 @@ static volatile uint8 run, reason = CAR_STOPPED, valid, start_request, stop_requ
 static volatile uint32 heartbeat, published_frames;
 static uint32 frame_tick, last_frames;
 static uint16 stall_ticks;
+static uint16 start_ticks;
 static car_pid_t pid1, pid2;
 static uint16 duty1, duty2;
 static void stop_drive(uint8 why)
 {
-    run=0; reason=why; duty1=duty2=0; stall_ticks=0;
+    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0;
     car_pid_reset(&pid1); car_pid_reset(&pid2);
 }
 unsigned int car_control_time(void) { return ticks; }
@@ -43,35 +44,45 @@ void car_control_status(car_state_t *state)
 void car_control_tick(void)
 {
     uint8 start, stop;
+    int32 forward1, forward2;
     if(!ready) return;
     ++ticks;
     car_encoder_poll();
+    // Raw forward signs are (-,+). Keep display raw, normalize only for control.
+    forward1 = -car_encoder1_speed;
+    forward2 = car_encoder2_speed;
     car_keys_tick();
     if(published_frames!=last_frames) { last_frames=published_frames; frame_tick=ticks; }
     start=start_request; stop=stop_request;
     start_request=stop_request=0;
     if(car_keys_stop_pressed() || stop) stop_drive(CAR_STOPPED);
-    else if(start)
+    else if(start && !run)
     {
         if(!CAR_DRIVE_ENABLE) stop_drive(CAR_DISABLED);
         else if(!valid) stop_drive(CAR_NO_TRACK);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
-        else { run=1; reason=CAR_RUN; }
+        else { run=1; reason=CAR_RUN; start_ticks=0; }
     }
     if(run)
     {
         if((uint32)(ticks-heartbeat)>=(CAR_MAIN_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_MAIN_STALE);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
-        else if(!valid) stop_drive(CAR_NO_TRACK);
-        else if(car_encoder1_speed < -2 || car_encoder2_speed < -2) stop_drive(CAR_ENCODER_REVERSE);
+        /* Track validity gates startup only. */
+        else if(forward1 < -2 || forward2 < -2) stop_drive(CAR_ENCODER_REVERSE);
     }
     if(run)
     {
-        duty1=(uint16)car_pid_step(&pid1,CAR_TARGET_COUNTS,(float)car_encoder1_speed,
+        duty1=(uint16)car_pid_step(&pid1,CAR_TARGET_COUNTS,(float)forward1,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        duty2=(uint16)car_pid_step(&pid2,CAR_TARGET_COUNTS,(float)car_encoder2_speed,
+        duty2=(uint16)car_pid_step(&pid2,CAR_TARGET_COUNTS,(float)forward2,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        if(car_encoder1_speed==0 || car_encoder2_speed==0)
+        if(start_ticks < CAR_START_MS/CAR_CONTROL_MS)
+        {
+            if(duty1 < CAR_START_DUTY) duty1=CAR_START_DUTY;
+            if(duty2 < CAR_START_DUTY) duty2=CAR_START_DUTY;
+            ++start_ticks;
+        }
+        if(forward1==0 || forward2==0)
         {
             if(++stall_ticks>=CAR_STALL_MS/CAR_CONTROL_MS) stop_drive(CAR_STALL);
         }

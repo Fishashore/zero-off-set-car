@@ -1,7 +1,7 @@
 #include "car_modules.h"
 
 /* IPS200可视化：屏幕自检 + 停车画面。行驶时停止刷屏，保留最后画面。
- * 白线为图像中心、红线为平均中线；预览使用完整帧快照，不是边界逐行叠加。
+ * 白线为图像中心、红线为赛道拟合中心竖线；预览使用完整帧快照，不是边界逐行叠加。
  * 屏幕初始化使用库默认SPI引脚，与board_config的说明对应。
  */
 void car_screen_init(void)
@@ -58,8 +58,23 @@ static void screen_text(uint16 x, uint16 y, const char *text, uint8 columns)
     ips200_show_string(x, y, line);
 }
 
+/* 每处理一帧只刷新一行，避免每帧重画整幅预览。A=自动，M=手动。 */
+void car_screen_camera_stats(void)
+{
+    char text[41];
+    uint16 lines, gain;
+    uint8 mode;
+    if (car_camera_read_settings(&lines, &gain, &mode))
+        snprintf(text, sizeof(text), "GRAY:%u EXP:%uL %c GAIN:%u %c",
+                 (unsigned)car_camera_mean(), (unsigned)lines, (mode & 1) ? 'A' : 'M',
+                 (unsigned)gain, (mode & 2) ? 'A' : 'M');
+    else
+        snprintf(text, sizeof(text), "GRAY:%u EXP:-- GAIN:--", (unsigned)car_camera_mean());
+    screen_text(0, 174, text, 40);
+}
+
 /* 停车调试界面，320×240：左侧188×120图像，右侧状态，底部数值。
- * 停车时才被主控调用；行驶时界面冻结，不作为实时运行状态指示器。
+ * Refresh at 5 Hz while driving and 10 Hz while parked.
  * 没有完整帧时给出提示；收到图像后刷新整块图像，自然覆盖等待文字。
  */
 void car_screen_status(const car_state_t *state)
@@ -131,19 +146,33 @@ void car_screen_status(const car_state_t *state)
         screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
         return;
     }
-    screen_text(0, 0, "1/4 CAMERA - PARKED PREVIEW", 40);
+    screen_text(0, 0, state->running ? "1/4 CAMERA - RUNNING" : !state->camera_ok ? "1/4 CAMERA - PARKED PREVIEW" :
+                mt9v03x_config_bus() == MT9V03X_SCCB ? "1/4 CAMERA - PARKED PREVIEW SCCB" :
+                "1/4 CAMERA - PARKED PREVIEW UART", 40);
     if (state->camera_ok && state->camera_frames)
     {
-        // 显示应用层完整帧快照，DMA不会写入此快照。
-        ips200_show_gray_image(0, 24, car_camera_frame(),
-                              MT9V03X_W, MT9V03X_H, 188, 120, 0);
-        ips200_draw_line(94, 24, 94, 143, RGB565_WHITE);
+        uint16 x, y, left, right;
+        int i, j;
+        ips200_show_gray_image(0, 24, car_camera_frame(), MT9V03X_W, MT9V03X_H, 188, 120, 0);
+        /* 中心位于第 93、94 列之间，用对称虚线标示。 */
+        for (j = 24; j < 144; j += 8)
+        {
+            ips200_draw_line(93, j, 93, j + 2, RGB565_WHITE);
+            ips200_draw_line(94, j, 94, j + 2, RGB565_WHITE);
+        }
         if (fresh && state->good_frames)
         {
-            int32 x = ((int32)state->track_error + MT9V03X_W / 2) * 188 / MT9V03X_W;
-            if (x < 0) x = 0;
-            if (x > 187) x = 187;
-            ips200_draw_line((uint16)x, 24, (uint16)x, 143, RGB565_RED);
+            int target = MT9V03X_W/2 + state->track_error;
+            for (i = 0; car_camera_edges(i, &left, &right, &y); ++i)
+            {
+                y = (uint16)(24 + (uint32)y * 120 / MT9V03X_H);
+                if (left) ips200_draw_point((uint16)((uint32)left * 188 / MT9V03X_W), y, RGB565_GREEN);
+                if (right < MT9V03X_W-1) ips200_draw_point((uint16)((uint32)right * 188 / MT9V03X_W), y, RGB565_GREEN);
+            }
+            if (target < 0) target = 0;
+            if (target >= MT9V03X_W) target = MT9V03X_W-1;
+            x = (uint16)((uint32)target * 188 / MT9V03X_W);
+            ips200_draw_line(x, 24, x, 143, RGB565_RED);
         }
     }
     else
@@ -158,10 +187,29 @@ void car_screen_status(const car_state_t *state)
     screen_text(196, 68, text, 15);
     screen_text(196, 96, "TRACK", 15);
     screen_text(196, 116, fresh && state->good_frames ? "OK" : "LOST", 15);
-    snprintf(text, sizeof(text), "ERROR:%d px", (int)state->track_error);
-    screen_text(0, 152, text, 40);
-    snprintf(text, sizeof(text), "E1:%ld E2:%ld", (long)car_encoder1_total,(long)car_encoder2_total);
-    screen_text(0, 174, text, 40);
-    screen_text(0,196,car_control_reason(state->stop_reason),40);
+    if (fresh && state->good_frames) snprintf(text, sizeof(text), "ERROR:%d px", (int)state->track_error);
+    else snprintf(text, sizeof(text), "ERROR:--");
+    screen_text(0, 152, text, 20);
+    if (fresh)
+    {
+        snprintf(text, sizeof(text), "START:%u TH:%u", (unsigned)state->first_gray,
+                 (unsigned)CAR_CAMERA_THRESHOLD);
+    }
+    else
+    {
+        snprintf(text, sizeof(text), "START:--");
+        screen_text(0, 174, "GRAY:-- EXP:-- GAIN:--", 40);
+    }
+    screen_text(160, 152, text, 20);
+    if (state->running && fresh)
+    {
+        snprintf(text, sizeof(text), "GRAY:%u", (unsigned)car_camera_mean());
+        screen_text(0, 174, text, 40);
+    }
+    /* 同时显示当前赛道元素与停车原因，方便实车确认环岛/十字是否被正确识别 */
+    snprintf(text, sizeof(text), "ELEM:%s %s",
+             car_camera_element_name(state->track_element),
+             car_control_reason(state->stop_reason));
+    screen_text(0,196,text,40);
     screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
 }
