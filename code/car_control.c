@@ -11,6 +11,12 @@ static uint32 frame_tick, last_frames;
 static uint16 stall_ticks;
 static uint16 start_ticks;
 static car_pid_t pid1, pid2;
+static volatile uint8 turning, sharp;
+static int speed_target(void)
+{
+    if (sharp) return CAR_SHARP_COUNTS;
+    return turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
+}
 static uint16 duty1, duty2;
 static void stop_drive(uint8 why)
 {
@@ -27,6 +33,8 @@ void car_control_publish(const car_state_t *state, unsigned char start, unsigned
 {
     boolean saved=IfxCpu_disableInterrupts();
     heartbeat=ticks;
+    if (state->good_frames || !run) sharp = state->good_frames && state->sharp_turn;
+    turning = !state->good_frames || state->track_error > 8 || state->track_error < -8;
     published_frames=state->camera_frames;
     valid=state->camera_ok && state->good_frames>=3;
     if(start) start_request=1;
@@ -38,6 +46,7 @@ void car_control_status(car_state_t *state)
     boolean saved=IfxCpu_disableInterrupts();
     state->running=run; state->stop_reason=reason;
     state->duty1=duty1; state->duty2=duty2;
+    state->target_counts=speed_target();
     state->speed1=car_encoder1_speed; state->speed2=car_encoder2_speed;
     IfxCpu_restoreInterrupts(saved);
 }
@@ -72,10 +81,20 @@ void car_control_tick(void)
     }
     if(run)
     {
-        duty1=(uint16)car_pid_step(&pid1,CAR_TARGET_COUNTS,(float)forward1,
+        int target = speed_target();
+        duty1=(uint16)car_pid_step(&pid1,target,(float)forward1,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        duty2=(uint16)car_pid_step(&pid2,CAR_TARGET_COUNTS,(float)forward2,
+        duty2=(uint16)car_pid_step(&pid2,target,(float)forward2,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
+        /* Trim only the faster wheel in turns, up to 2 percentage points. */
+        if(turning && forward1 >= 0 && forward2 >= 0)
+        {
+            int32 delta = forward1 - forward2;
+            int32 trim = (delta < 0 ? -delta : delta) * 2;
+            uint16 *fast = delta > 0 ? &duty1 : &duty2;
+            if(trim > 200) trim = 200;
+            *fast = *fast > trim ? (uint16)(*fast - trim) : 0;
+        }
         if(start_ticks < CAR_START_MS/CAR_CONTROL_MS)
         {
             if(duty1 < CAR_START_DUTY) duty1=CAR_START_DUTY;

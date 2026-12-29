@@ -20,7 +20,7 @@
 #define CAR_SERVO_MAX_US       2120
 #define CAR_SERVO_STEP_US      20 // max pulse change per 10 ms (us)
 #define CAR_SERVO_KD           0  // 按相邻有效图像计算的D项，初始关闭，需实车整定
-#define CAR_SERVO_KP           4 // us per pixel
+#define CAR_SERVO_KP           5 // us per pixel
 
 /* 速度单位统一为“编码器计数/10ms”，不假定1024线对应车轮一圈。
  * 以下为保守调试初值，非已验证参数；先确认两轮前进计数为正。
@@ -28,7 +28,9 @@
 #define CAR_CONTROL_MS        10
 #define CAR_ENCODER1_SIGN     1
 #define CAR_ENCODER2_SIGN     1
-#define CAR_TARGET_COUNTS     20
+#define CAR_TARGET_COUNTS     100
+#define CAR_TURN_COUNTS       85
+#define CAR_SHARP_COUNTS      65
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f
@@ -42,7 +44,7 @@
 #if (CAR_ENCODER1_SIGN != 1 && CAR_ENCODER1_SIGN != -1) || (CAR_ENCODER2_SIGN != 1 && CAR_ENCODER2_SIGN != -1)
 #error Encoder signs must be +1 or -1
 #endif
-#if CAR_DUTY_LIMIT < 0 || CAR_DUTY_LIMIT > 10000 || CAR_TARGET_COUNTS <= 0
+#if CAR_DUTY_LIMIT < 0 || CAR_DUTY_LIMIT > 10000 || CAR_TARGET_COUNTS <= 0 || CAR_SHARP_COUNTS <= 0 || CAR_SHARP_COUNTS >= CAR_TURN_COUNTS || CAR_TURN_COUNTS >= CAR_TARGET_COUNTS
 #error Invalid motor duty limit or target counts
 #endif
 #if CAR_START_DUTY < 0 || CAR_START_DUTY > CAR_DUTY_LIMIT || CAR_START_MS < 0

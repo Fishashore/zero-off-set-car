@@ -118,7 +118,7 @@ void car_screen_status(const car_state_t *state)
         {
             snprintf(text,sizeof(text),"SPEED1:%ld SPEED2:%ld",(long)state->speed1,(long)state->speed2);
             screen_text(0,28,text,40);
-            snprintf(text,sizeof(text),"TARGET:%d counts/10ms",CAR_TARGET_COUNTS);
+            snprintf(text,sizeof(text),"TARGET:%d counts/10ms",(int)state->target_counts);
             screen_text(0,52,text,40);
             snprintf(text,sizeof(text),"PWM1:%u PWM2:%u /10000",(unsigned)state->duty1,(unsigned)state->duty2);
             screen_text(0,76,text,40);
@@ -146,9 +146,11 @@ void car_screen_status(const car_state_t *state)
         screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
         return;
     }
-    screen_text(0, 0, state->running ? "1/4 CAMERA - RUNNING" : !state->camera_ok ? "1/4 CAMERA - PARKED PREVIEW" :
-                mt9v03x_config_bus() == MT9V03X_SCCB ? "1/4 CAMERA - PARKED PREVIEW SCCB" :
-                "1/4 CAMERA - PARKED PREVIEW UART", 40);
+    snprintf(text, sizeof(text), "LEFT:%s 1/4 CAM %s %s",
+             !fresh ? "--" : car_left_branch() ? "Y" : "N",
+             state->running ? "RUN" : "PARK",
+             !state->camera_ok ? "--" : mt9v03x_config_bus() == MT9V03X_SCCB ? "SCCB" : "UART");
+    screen_text(0, 0, text, 30);
     if (state->camera_ok && state->camera_frames)
     {
         uint16 x, y, left, right;
@@ -182,7 +184,7 @@ void car_screen_status(const car_state_t *state)
     }
     screen_text(196, 24, !state->camera_ok ? "CAM:FAIL" :
                 !state->camera_frames ? "CAM:WAIT" : fresh ? "CAM:OK" : "CAM:STALE", 15);
-    screen_text(196, 48, "FRAMES (total)", 15);
+    screen_text(196, 48, "FRAME", 5);
     snprintf(text, sizeof(text), "%lu", (unsigned long)state->camera_frames);
     screen_text(196, 68, text, 15);
     screen_text(196, 96, "TRACK", 15);
@@ -203,13 +205,16 @@ void car_screen_status(const car_state_t *state)
     screen_text(160, 152, text, 20);
     if (state->running && fresh)
     {
-        snprintf(text, sizeof(text), "GRAY:%u", (unsigned)car_camera_mean());
+        snprintf(text, sizeof(text), "GRAY:%u ROAD WIDTH:%d", (unsigned)car_camera_mean(), car_island_width());
         screen_text(0, 174, text, 40);
     }
     /* 同时显示当前赛道元素与停车原因，方便实车确认环岛/十字是否被正确识别 */
-    snprintf(text, sizeof(text), "ELEM:%s %s",
-             car_camera_element_name(state->track_element),
-             car_control_reason(state->stop_reason));
+    if (state->running)
+        snprintf(text, sizeof(text), "ELEM:%s LAST:%s",
+                 car_camera_element_name(state->track_element), car_island_last());
+    else
+        snprintf(text, sizeof(text), "%s LAST:%s",
+                 car_control_reason(state->stop_reason), car_island_last());
     screen_text(0,196,text,40);
     screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
 }
