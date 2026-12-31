@@ -28,13 +28,13 @@
 #define CAR_CONTROL_MS        10
 #define CAR_ENCODER1_SIGN     1
 #define CAR_ENCODER2_SIGN     1
-#define CAR_TARGET_COUNTS     100
-#define CAR_TURN_COUNTS       85
+#define CAR_TARGET_COUNTS     110
+#define CAR_TURN_COUNTS       95
 #define CAR_SHARP_COUNTS      65
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f
-#define CAR_DUTY_LIMIT        3000 // 低速测试值30%；驱动板修复后先低速验证，再按实车逐步提高
+#define CAR_DUTY_LIMIT        2500 // 低速测试值25%；驱动板修复后先低速验证，再按实车逐步提高
 #define CAR_START_DUTY        2000 // 启动瞬间强制占空比(20%)，低速起转；必须<=CAR_DUTY_LIMIT
 #define CAR_START_MS          500  // 启动瞬间持续500ms；后轮架空确认方向和电流
 #define CAR_FRAME_TIMEOUT_MS  150

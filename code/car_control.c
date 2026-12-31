@@ -10,18 +10,18 @@ static volatile uint32 heartbeat, published_frames;
 static uint32 frame_tick, last_frames;
 static uint16 stall_ticks;
 static uint16 start_ticks;
-static car_pid_t pid1, pid2;
+static car_pid_t pid2;
 static volatile uint8 turning, sharp;
 static int speed_target(void)
 {
     if (sharp) return CAR_SHARP_COUNTS;
     return turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
 }
-static uint16 duty1, duty2;
+static uint16 duty;
 static void stop_drive(uint8 why)
 {
-    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0;
-    car_pid_reset(&pid1); car_pid_reset(&pid2);
+    run=0; reason=why; duty=0; stall_ticks=0; start_ticks=0;
+    car_pid_reset(&pid2);
 }
 unsigned int car_control_time(void) { return ticks; }
 void car_control_init(void)
@@ -45,7 +45,7 @@ void car_control_status(car_state_t *state)
 {
     boolean saved=IfxCpu_disableInterrupts();
     state->running=run; state->stop_reason=reason;
-    state->duty1=duty1; state->duty2=duty2;
+    state->duty1=state->duty2=duty;
     state->target_counts=speed_target();
     state->speed1=car_encoder1_speed; state->speed2=car_encoder2_speed;
     IfxCpu_restoreInterrupts(saved);
@@ -53,12 +53,11 @@ void car_control_status(car_state_t *state)
 void car_control_tick(void)
 {
     uint8 start, stop;
-    int32 forward1, forward2;
+    int32 forward2;
     if(!ready) return;
     ++ticks;
     car_encoder_poll();
-    // Raw forward signs are (-,+). Keep display raw, normalize only for control.
-    forward1 = -car_encoder1_speed;
+    /* ENC1 is diagnostic only. ENC2 controls both motors. */
     forward2 = car_encoder2_speed;
     car_keys_tick();
     if(published_frames!=last_frames) { last_frames=published_frames; frame_tick=ticks; }
@@ -77,37 +76,25 @@ void car_control_tick(void)
         if((uint32)(ticks-heartbeat)>=(CAR_MAIN_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_MAIN_STALE);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
         /* Track validity gates startup only. */
-        else if(forward1 < -2 || forward2 < -2) stop_drive(CAR_ENCODER_REVERSE);
+        else if(forward2 < -2) stop_drive(CAR_ENCODER_REVERSE);
     }
     if(run)
     {
         int target = speed_target();
-        duty1=(uint16)car_pid_step(&pid1,target,(float)forward1,
+        duty=(uint16)car_pid_step(&pid2,target,(float)forward2,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        duty2=(uint16)car_pid_step(&pid2,target,(float)forward2,
-                                  CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        /* Trim only the faster wheel in turns, up to 2 percentage points. */
-        if(turning && forward1 >= 0 && forward2 >= 0)
-        {
-            int32 delta = forward1 - forward2;
-            int32 trim = (delta < 0 ? -delta : delta) * 2;
-            uint16 *fast = delta > 0 ? &duty1 : &duty2;
-            if(trim > 200) trim = 200;
-            *fast = *fast > trim ? (uint16)(*fast - trim) : 0;
-        }
         if(start_ticks < CAR_START_MS/CAR_CONTROL_MS)
         {
-            if(duty1 < CAR_START_DUTY) duty1=CAR_START_DUTY;
-            if(duty2 < CAR_START_DUTY) duty2=CAR_START_DUTY;
+            if(duty < CAR_START_DUTY) duty=CAR_START_DUTY;
             ++start_ticks;
         }
-        if(forward1==0 || forward2==0)
+        if(forward2==0)
         {
             if(++stall_ticks>=CAR_STALL_MS/CAR_CONTROL_MS) stop_drive(CAR_STALL);
         }
         else stall_ticks=0;
     }
-    car_motor_output_pair(duty1,duty2);
+    car_motor_output_pair(duty,duty);
 }
 const char *car_control_reason(unsigned char why)
 {

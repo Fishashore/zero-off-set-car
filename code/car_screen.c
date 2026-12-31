@@ -113,7 +113,7 @@ void car_screen_status(const car_state_t *state)
     }
     if (state->page != 0)
     {
-        screen_text(0,0,state->page==1 ? "2/4 SPEED - counts/10ms" : "3/4 PARAMETERS - READ ONLY",40);
+        screen_text(0,0,state->page==1 ? "2/4 SPEED - ENC2 ONLY" : "3/4 PARAMETERS - READ ONLY",40);
         if(state->page==1)
         {
             snprintf(text,sizeof(text),"SPEED1:%ld SPEED2:%ld",(long)state->speed1,(long)state->speed2);
